@@ -4,16 +4,17 @@
 
 BCGFormer is a CNN-Transformer hybrid for hyperspectral image (HSI) classification. It introduces three novel components:
 
-1. **Band-Contextual Gating (BCG)** — Conv1d spectral neighbourhood context with learnable temperature sharpening for adaptive band selection
+1. **Band-Contextual Gating (BCG)** — Conv1d context and learned temperature over CNN feature channels
 2. **Spectral Summary Token** — BCG-gated spectral representation injected as a learned token that attends jointly with spatial tokens, forming a spectral-spatial bridge
 3. **Linear Attention with RoPE** — ELU-kernel linear attention (O(N) complexity) with single-pass Rotary Positional Encoding
 
 ## Repository Structure
 
 ```
-├── models/
-│   └── model.py          # BCGFormer architecture
+├── model.py          # BCGFormer architecture
 ├── dataset/              # HSI benchmark datasets (.mat files) (Add this folder and download the datasets)
+├── benchmark.py          # Example multi-seed experiment
+├── test_protocol.py      # Synthetic CPU regression tests
 ├── main.py               # Training, evaluation, and classification map generation
 ├── evaluation.py         # Metrics and GFLOPs utilities
 └── requirements.txt
@@ -28,6 +29,7 @@ The following benchmark datasets are supported:
 | Pavia University | `pavia` |
 | Houston 2013 | `houston` |
 | Houston 2018 | `houston18` |
+| Houston 2018 (20 classes) | `houston18_20class` |
 | Salinas | `salinas` |
 | Indian Pines | `indiana` |
 | WHU-Hi-HongHu | `honghu` |
@@ -44,43 +46,43 @@ https://machinelearning.ee.uh.edu/2018-ieee-grss-data-fusion-challenge-fusion-of
 https://machinelearning.ee.uh.edu/2013-ieee-grss-data-fusion-contest/
 
 
-Houston 2013 uses the official GRSS 2013 fixed split when `Houston13_7gt_test.mat` is present, otherwise falls back to a spatial-safe random split.
+## Run an experiment
 
-## Installation
+Use Python 3.12 and install PyTorch for your hardware. From the repository root run
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
+python -m unittest -v
+python main.py --help
+python main.py --dataset pavia --image dataset/PaviaU.mat --gt dataset/PaviaU_gt.mat --save_maps
+python benchmark.py pavia
+python benchmark.py pavia --disjoint
+python benchmark.py houston
 ```
 
-## Usage
+The benchmark script illustrates 100 epochs with seeds 0 through 4. These are example settings. Confirm the original experiment settings before comparing with published results. The CLI defaults to one run of 20 epochs. Use `--save_path` to change the output root. Deterministic mode can raise an error for unsupported operations. Results can vary across hardware and software versions.
 
-**Basic training:**
-```bash
-python main.py --dataset pavia --epochs 100 --num_runs 5
+## Data and evaluation
+
+- Supply a real-valued H × W × bands image and an aligned H × W integer mask, with zero for background. Prefer one array per MAT file. Use `--image` and `--gt` for custom paths.
+- Houston 2013 requires Houston13.mat, Houston13_7gt.mat and Houston13_7gt_test.mat under dataset/. Override the two masks with `--houston_train_gt` and `--houston_test_gt`. Check their provenance separately. The code verifies dimensions, labels and center separation.
+- Other datasets use up to `--train_samples` centers per class (default 200). Same-class training centers are spaced by more than two pixels in Chebyshev distance. The remaining labeled centers form the test set. Training and test patches can share pixels.
+- For a separate sensitivity analysis, `--disjoint` excludes test centers within Chebyshev distance four of any training center for 5 × 5 patches. It preserves training centers and stops if a test class disappears. Report this subset separately with sample counts. Spatial correlation can remain.
+- Fit a global min and max on the training patches only. Train with AdamW, linear warmup for the first floor(0.1 × steps) steps, cosine decay and unsmoothed cross-entropy. Fix the epoch count before testing. Only the final model is evaluated.
+- OA is overall accuracy. AA averages class recalls. Precision, recall and F1 are support-weighted. The summary uses population standard deviation across runs. Timing uses median batch forward time per sample after warmup on the first test batch. THOP estimates use two operations per counted MAC and may omit functional attention operations.
+
+## Outputs
+
+Each invocation creates a unique folder containing config.json and a text summary. Each seed folder includes final.pt, split.npz (row and column coordinates, zero-based encoded labels, original class IDs and normalization bounds), predictions.npz (encoded labels in test order) and metrics.json. The optional last-run map shows evaluated centers only. Data and pretrained weights are not bundled.
+
+Load a locally trained checkpoint in evaluation mode with
+
+```python
+import torch
+from main import build_model
+
+state = torch.load("final.pt", map_location="cpu", weights_only=True)
+model = build_model(state["channels"], len(state["classes"]), state["window_size"])
+model.load_state_dict(state["state_dict"])
+model.eval()
 ```
-
-**With classification map:**
-```bash
-python main.py --dataset pavia --epochs 100 --num_runs 5 --save_maps
-```
-
-**Key arguments:**
-
-| Argument | Default | Description |
-|---|---|---|
-| `--dataset` | `houston` | Dataset to use |
-| `--train_samples` | `200` | Training samples per class |
-| `--epochs` | `20` | Training epochs |
-| `--batch_size` | `32` | Batch size |
-| `--lr` | `3e-4` | Learning rate |
-| `--num_runs` | `1` | Number of independent runs |
-| `--save_path` | `./results_avg` | Output directory |
-| `--save_maps` | `False` | Save classification map after last run |
-
-## Training Protocol
-
-- Spatial-safe split: N samples per class with spatial exclusion within class
-- AdamW optimiser with cosine LR schedule and 10% linear warmup
-- Label smoothing 0.1
-- Best model checkpoint by validation accuracy
-- Results reported as mean ± std over multiple runs
