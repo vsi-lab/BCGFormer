@@ -13,8 +13,6 @@ if __name__ == "__main__":
             str(Path(__file__).with_name("main.py")),
             "--dataset",
             sys.argv[1],
-            "--epochs",
-            "100",
             "--num_runs",
             "5",
             "--seed",

@@ -374,7 +374,6 @@ def train_model(
         return 0.5 * (1.0 + np.cos(np.pi * progress))
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
-    criterion = nn.CrossEntropyLoss()
 
     for epoch in range(epochs):
         # ── Train ──────────────────────────────────────────────
@@ -384,7 +383,7 @@ def train_model(
             labels = batch["labels"].to(device)
             optimizer.zero_grad()
             out = model(x, labels)
-            loss = out["loss"] if "loss" in out else criterion(out["logits"], labels)
+            loss = out["loss"]
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
@@ -591,16 +590,34 @@ def generate_classification_map(
 # ══════════════════════════════════════════════════════════════════════════════
 
 
-def build_model(num_channels, num_classes, window_size):
+def build_model(
+    num_channels, num_classes, window_size, *, depth=3, label_smoothing=0.1
+):
     return BCGFormer(
         image_size=window_size,
         num_channels=num_channels,
         num_classes=num_classes,
         embed_dim=64,
-        depth=2,
+        depth=depth,
+        label_smoothing=label_smoothing,
         num_heads=4,
         mlp_ratio=2.0,
     )
+
+
+def model_from_checkpoint(state):
+    """Restore final.pt, including earlier two-block checkpoints without metadata."""
+    weights = state["state_dict"]
+    depth = len({k.split(".")[1] for k in weights if k.startswith("blocks.")})
+    model = build_model(
+        state["channels"],
+        len(state["classes"]),
+        state["window_size"],
+        depth=state.get("depth", depth),
+        label_smoothing=state.get("label_smoothing", 0.0),
+    )
+    model.load_state_dict(weights, strict=True)
+    return model.eval()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -676,7 +693,7 @@ def main():
         ],
     )
     parser.add_argument("--train_samples", type=int, default=200)
-    parser.add_argument("--epochs", type=int, default=20)
+    parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--num_runs", type=int, default=1)
@@ -796,7 +813,6 @@ def main():
         gflops = calculate_gflops(tmp_model, tmp_ds, device)
     except Exception as e:
         print(f"[GFLOPs] Failed: {e}")
-    del tmp_model
 
     print(
         f"\nModel: BCGFormer | Params: {model_params:.2f}M | Estimated GFLOPs (THOP): {gflops:.4f}"
@@ -815,6 +831,8 @@ def main():
     config = dict(
         vars(args),
         protocol=split,
+        depth=len(tmp_model.blocks),
+        label_smoothing=tmp_model.label_smoothing,
         image_file=image_file,
         gt_file=gt_file,
         window_size=window_size,
@@ -823,6 +841,7 @@ def main():
         python=platform.python_version(),
         device=torch.cuda.get_device_name() if device.type == "cuda" else "cpu",
     )
+    del tmp_model
     (out / "config.json").write_text(json.dumps(config, indent=2))
     for run in range(NUM_RUNS):
         seed = args.seed + run
@@ -886,6 +905,8 @@ def main():
         torch.save(
             dict(
                 state_dict=model.state_dict(),
+                depth=len(model.blocks),
+                label_smoothing=model.label_smoothing,
                 channels=int(num_channels),
                 classes=le.classes_.tolist(),
                 bounds=list(map(float, bounds)),

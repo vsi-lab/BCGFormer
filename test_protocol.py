@@ -54,6 +54,32 @@ class Protocol(unittest.TestCase):
             d.create_dataset("image", data=self.x.T).attrs["MATLAB_class"] = "single"
         np.testing.assert_array_equal(m.load_dataset(f, self.gt)[0], self.x)
 
+    def test_paper_model(self):
+        model = m.build_model(103, 9, 5)
+        self.assertEqual(
+            (len(model.blocks), model.embed_dim, model.num_heads, model.mlp_ratio),
+            (3, 64, 4, 2),
+        )
+        y = torch.tensor([0, 1])
+        out = model(torch.randn(2, 103, 5, 5), y)
+        torch.testing.assert_close(
+            out["loss"],
+            torch.nn.functional.cross_entropy(out["logits"], y, label_smoothing=0.1),
+        )
+        out["loss"].backward()
+        for block in model.blocks:
+            self.assertIsNotNone(block["qkv"].weight.grad)
+
+    def test_legacy_checkpoint(self):
+        old = m.build_model(16, 2, 5, depth=2, label_smoothing=0.0).eval()
+        restored = m.model_from_checkpoint(
+            dict(
+                state_dict=old.state_dict(), channels=16, classes=[3, 7], window_size=5
+            )
+        )
+        x = torch.randn(2, 16, 5, 5)
+        torch.testing.assert_close(old(x)["logits"], restored(x)["logits"])
+
     def test_cli(self):
         for mode in ["pavia", "houston", "pavia"]:
             args = [
@@ -91,9 +117,8 @@ class Protocol(unittest.TestCase):
                 / "seed_0"
             )
             cfg = torch.load(folder / "final.pt", map_location="cpu", weights_only=True)
-            model = m.build_model(16, 2, 5)
-            model.load_state_dict(cfg["state_dict"])
-            model.eval()
+            self.assertEqual((cfg["depth"], cfg["label_smoothing"]), (3, 0.1))
+            model = m.model_from_checkpoint(cfg)
             split = np.load(folder / "split.npz")
             self.assertFalse(
                 set(map(tuple, split["train"])) & set(map(tuple, split["test"]))

@@ -60,7 +60,9 @@ python benchmark.py pavia --disjoint
 python benchmark.py houston
 ```
 
-The benchmark script illustrates 100 epochs with seeds 0 through 4. These are example settings. Confirm the original experiment settings before comparing with published results. The CLI defaults to one run of 20 epochs. Use `--save_path` to change the output root. Deterministic mode can raise an error for unsupported operations. Results can vary across hardware and software versions.
+The benchmark runs five seeds (0–4) for 50 epochs each. The single-run CLI uses the same training defaults. Following [Section III.A of the preprint](https://arxiv.org/pdf/2607.15639#page=3), the model uses three transformer blocks, a 64-dimensional embedding, four heads and an MLP ratio of 2. Training uses batches of 32, learning rate 0.0003, weight decay 0.01 and gradient clipping at norm 1.0.
+
+These settings have been checked independently of benchmark accuracy. Published scores have not been reverified with this revision. Earlier two-block checkpoints remain loadable with the helper below. Use `--save_path` to change the output root. Deterministic mode can raise an error for unsupported operations. Results can vary across hardware and software versions.
 
 ## Data and evaluation
 
@@ -68,7 +70,7 @@ The benchmark script illustrates 100 epochs with seeds 0 through 4. These are ex
 - Houston 2013 requires Houston13.mat, Houston13_7gt.mat and Houston13_7gt_test.mat under dataset/. Override the two masks with `--houston_train_gt` and `--houston_test_gt`. Check their provenance separately. The code verifies dimensions, labels and center separation.
 - Other datasets use up to `--train_samples` centers per class (default 200). Same-class training centers are spaced by more than two pixels in Chebyshev distance. The remaining labeled centers form the test set. Training and test patches can share pixels.
 - For a separate sensitivity analysis, `--disjoint` excludes test centers within Chebyshev distance four of any training center for 5 × 5 patches. It preserves training centers and stops if a test class disappears. Report this subset separately with sample counts. Spatial correlation can remain.
-- Fit a global min and max on the training patches only. Train with AdamW, linear warmup for the first floor(0.1 × steps) steps, cosine decay and unsmoothed cross-entropy. Fix the epoch count before testing. Only the final model is evaluated.
+- Fit a global min and max on the training patches only. Train with AdamW, linear warmup for the first floor(0.1 × steps) steps, cosine decay and cross-entropy with label smoothing of 0.1. Fix the epoch count before testing. Only the final model is evaluated.
 - OA is overall accuracy. AA averages class recalls. Precision, recall and F1 are support-weighted. The summary uses population standard deviation across runs. Timing uses median batch forward time per sample after warmup on the first test batch. THOP estimates use two operations per counted MAC and may omit functional attention operations.
 
 ## Outputs
@@ -79,10 +81,8 @@ Load a locally trained checkpoint in evaluation mode with
 
 ```python
 import torch
-from main import build_model
+from main import model_from_checkpoint
 
 state = torch.load("final.pt", map_location="cpu", weights_only=True)
-model = build_model(state["channels"], len(state["classes"]), state["window_size"])
-model.load_state_dict(state["state_dict"])
-model.eval()
+model = model_from_checkpoint(state)
 ```

@@ -47,8 +47,10 @@ class BCGFormer(nn.Module):
         group_size: int = 7,  # pipeline compat
         fusion_every: int = 999,  # pipeline compat
         stem_channels: int = 8,  # pipeline compat
+        label_smoothing: float = 0.1,
     ):
         super().__init__()
+        self.label_smoothing = label_smoothing
         if num_heads < 1 or embed_dim < 2 or embed_dim % num_heads or embed_dim % 2:
             raise ValueError("Use an even embedding dimension divisible by num_heads")
         self.expected_shape = (num_channels, image_size, image_size)
@@ -197,7 +199,9 @@ class BCGFormer(nn.Module):
 
         if labels is not None:
             return {
-                "loss": F.cross_entropy(logits, labels),
+                "loss": F.cross_entropy(
+                    logits, labels, label_smoothing=self.label_smoothing
+                ),
                 "logits": logits,
                 "features": features,
             }
