@@ -1,8 +1,8 @@
-# BCGFormer: Band-Contextual Gating Transformer for Hyperspectral Image Classification
+# BCG-Former
 
-## Overview
+Gaurav Sharma and Eungjoo Lee. [BCG-Former: Toward Pareto-Efficient Hyperspectral Image Classification via Band-Contextual Gating](https://ieeexplore.ieee.org/document/11735068). IEEE JSTARS, 2026.
 
-BCGFormer is a CNN-Transformer hybrid for hyperspectral image (HSI) classification. It introduces three novel components:
+The model combines convolutional features with a transformer for hyperspectral image classification.
 
 1. **Band-Contextual Gating (BCG)** — Conv1d context and learned temperature over CNN feature channels
 2. **Spectral Summary Token** — BCG-gated spectral representation injected as a learned token that attends jointly with spatial tokens, forming a spectral-spatial bridge
